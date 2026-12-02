@@ -4,16 +4,19 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import timedelta
 from importlib.metadata import PackageNotFoundError, version
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .relay import MqttProxyRelay
+from .rxerrors import RxErrorWatch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,6 +27,15 @@ POLL = timedelta(seconds=15)
 NAMES_STORE_VERSION = 1
 NAMES_SAVE_DELAY = 30  # seconds
 TIME_SYNC = timedelta(hours=6)  # firmware trusts mesh time again after a day without one
+CONF_RX_ERRORS = "rx_errors"
+RX_ERROR_EVENT = f"{DOMAIN}_rx_error"
+RX_ERROR_SIGNAL = f"{DOMAIN}_rx_error"
+
+
+@dataclass
+class ProxyData:
+    relay: MqttProxyRelay
+    rx_watch: RxErrorWatch | None = None  # only with the rx_errors option on
 
 
 def _current_radio(hass: HomeAssistant):
@@ -80,13 +92,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(async_track_time_interval(hass, _sync_time, TIME_SYNC))
     _poll()
 
-    entry.runtime_data = relay
+    rx_watch = None
+    if entry.options.get(CONF_RX_ERRORS, False):
+        @callback
+        def _rx_error(rec: dict) -> None:
+            hass.bus.async_fire(RX_ERROR_EVENT, rec)
+            async_dispatcher_send(hass, RX_ERROR_SIGNAL)
+
+        # Called in the meshtastic reader thread.
+        rx_watch = RxErrorWatch(lambda rec: hass.loop.call_soon_threadsafe(_rx_error, rec))
+        rx_watch.start()
+        entry.async_on_unload(rx_watch.stop)
+
+    entry.runtime_data = ProxyData(relay, rx_watch)
+    entry.async_on_unload(entry.add_update_listener(_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if ok:
-        await hass.async_add_executor_job(entry.runtime_data.stop)
+        await hass.async_add_executor_job(entry.runtime_data.relay.stop)
     return ok

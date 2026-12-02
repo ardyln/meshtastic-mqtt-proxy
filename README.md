@@ -77,7 +77,7 @@ the saved names.
 ## Install
 
 1. Copy `custom_components/meshtastic_mqtt_proxy` to `/config/custom_components/` and restart.
-2. Settings → Devices & services → Add integration → *Meshtastic MQTT proxy* (no options).
+2. Settings → Devices & services → Add integration → *Meshtastic MQTT proxy*. Nothing to fill in; the one option is described below.
 3. The radio needs MQTT enabled with *proxy to client* on, and Meshtastic UI must be loaded and connected.
 
 The sensor `sensor.meshtastic_mqtt_proxy` reports the state (`waiting_for_radio`, `connecting`,
@@ -101,6 +101,27 @@ is the `set_time_only` admin message the phone apps send: it goes to the local r
 airtime, and counts as NTP quality, so it replaces mesh time at once. For a day after each one the
 radio ignores mesh time. The clock is only as good as the Home Assistant host's. `last_time_sync` on
 the sensor shows the last send. A failed send is logged as a warning and doesn't stop the relay.
+
+### Why received packets were dropped (option, off by default)
+
+LocalStats `num_packets_rx_bad` only counts the packets the radio threw away. The reason is written only to
+its debug log (`RadioLibInterface::handleReceiveInterrupt`). With the option **Record why the radio drops
+received packets** on (Settings → Devices & services → Meshtastic MQTT proxy → Configure), the integration
+reads those lines and adds:
+
+- `sensor.meshtastic_radio_rx_errors`: how many errors since Home Assistant started, with the attributes `by_reason`,
+  `recent` (the last 10) and `debug_log_arriving` (whether any log line from the radio has arrived
+  since Home Assistant started);
+- the event `meshtastic_mqtt_proxy_rx_error` for each one.
+
+Reasons: `crc_mismatch` (RadioLib -7: bits flipped on the way, from a signal too close to the noise, a collision or
+interference), `lora_header_damaged` (-24), `too_short`, `bad_length` and `tx_overlap`. Other RadioLib codes appear as
+`radiolib_<code>`. Firmware 2.7.20 and later also logs `snr` and `rssi`. Every firmware logs `maybe_from`,
+`maybe_to` (and later `maybe_relay`), which are read from the damaged frame: often right, never proof.
+
+The radio only sends its log over the API when its Security setting **Debug log** (`debug_log_api_enabled`)
+is on. Meshtastic UI has that switch in its settings but does nothing with the lines. With the switch off,
+`debug_log_arriving` stays false. The integration only reads the lines and never changes the radio's settings.
 
 ## Versions and failure points
 
@@ -127,7 +148,10 @@ connections:
 ```
 python -m venv venv && venv/bin/pip install meshtastic paho-mqtt
 venv/bin/python -I tests/test_relay.py custom_components/meshtastic_mqtt_proxy
+venv/bin/python -I tests/test_rxerrors.py custom_components/meshtastic_mqtt_proxy
 ```
+
+`tests/test_rxerrors.py` parses rx-error lines in each firmware format and delivers them the way the library does.
 
 ## Verified on a live mesh (2026-11-04)
 
