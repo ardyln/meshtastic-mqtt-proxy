@@ -52,6 +52,27 @@ def _node(value: str) -> str | None:
     return f"!{num:08x}" if num > 0xFF else f"0x{num:02x}"
 
 
+# firmware RadioInterface.h PacketHeader.flags
+_HOP_LIMIT_MASK = 0x07
+_WANT_ACK_MASK = 0x08
+_VIA_MQTT_MASK = 0x10
+_HOP_START_SHIFT = 5
+
+
+def _flags(value: str) -> dict[str, Any]:
+    """Unpack the header flags byte: hop limit and start, so how many relays the packet had passed."""
+    try:
+        f = int(value, 16) & 0xFF
+    except ValueError:
+        return {}
+    limit, start = f & _HOP_LIMIT_MASK, f >> _HOP_START_SHIFT
+    rec: dict[str, Any] = {"maybe_flags": f"0x{f:02x}", "maybe_hop_limit": limit, "maybe_hop_start": start,
+                           "maybe_want_ack": bool(f & _WANT_ACK_MASK), "maybe_via_mqtt": bool(f & _VIA_MQTT_MASK)}
+    if start >= limit:  # hop_start 0 = firmware older than 2.3, hops unknown; start < limit = damaged
+        rec["maybe_hops"] = start - limit
+    return rec
+
+
 def parse_rx_error(line: str) -> dict[str, Any] | None:
     """Return what a firmware rx-error log line says, or None for any other line."""
     m = _ERROR.search(line)
@@ -68,6 +89,15 @@ def parse_rx_error(line: str) -> dict[str, Any] | None:
                 node = _node(value)
                 if node:
                     rec[f"maybe_{key}"] = node
+            elif key == "id":
+                try:
+                    pid = int(value, 16)
+                except ValueError:
+                    continue
+                if pid:  # the packet id: the same packet on the broker (other gateways) has it too
+                    rec["maybe_id"] = f"0x{pid:08x}"
+            elif key == "flags":
+                rec.update(_flags(value))
         return rec
     if _TOO_SHORT.search(line):
         return {"reason": "too_short"}

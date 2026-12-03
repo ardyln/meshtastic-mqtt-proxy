@@ -117,7 +117,10 @@ reads those lines and adds:
 Reasons: `crc_mismatch` (RadioLib -7: bits flipped on the way, from a signal too close to the noise, a collision or
 interference), `lora_header_damaged` (-24), `too_short`, `bad_length` and `tx_overlap`. Other RadioLib codes appear as
 `radiolib_<code>`. Firmware 2.7.20 and later also logs `snr` and `rssi`. Every firmware logs `maybe_from`,
-`maybe_to` (and later `maybe_relay`), which are read from the damaged frame: often right, never proof.
+`maybe_to` and the header flags, unpacked as `maybe_hop_start`, `maybe_hop_limit`, `maybe_hops` (relays passed so far),
+`maybe_want_ack` and `maybe_via_mqtt`, plus the raw `maybe_flags`; later firmware adds `maybe_id`, `maybe_relay` and
+`maybe_nextHop`. All are read from the damaged frame: often right, never proof. `maybe_id` is the most useful: when
+another gateway uploaded the same packet to the broker, its copy carries the same id, intact.
 
 The radio only sends its log over the API when its Security setting **Debug log** (`debug_log_api_enabled`)
 is on. Meshtastic UI has that switch in its settings but does nothing with the lines. With the switch off,
